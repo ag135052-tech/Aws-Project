@@ -1,0 +1,70 @@
+TASK 3 – DOCKER + ECR + ECS FARGATE + VPC
+
+Recommended topology:
+Internet -> Application Load Balancer (public subnets) -> ECS Fargate services
+Frontend service (Express, port 3000) and backend service (Flask, port 5000).
+Use private subnets for tasks and a NAT gateway or VPC endpoints for image pulls/logging. NAT gateways and ALBs incur charges. For a student lab, create resources only when ready and delete them after evidence is captured.
+
+Prerequisites:
+- AWS CLI v2 configured: aws configure
+- Docker installed and running
+- AWS account ID, region, VPC ID, subnet IDs, ECS cluster name, task execution role ARN
+- Use one region consistently, e.g. ap-south-1 (Mumbai).
+
+1. Set variables (Linux/macOS shell):
+   export AWS_REGION=ap-south-1
+   export ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+   export BACKEND_REPO=login-backend
+   export FRONTEND_REPO=login-frontend
+
+2. Create ECR repositories:
+   aws ecr create-repository --repository-name $BACKEND_REPO --region $AWS_REGION
+   aws ecr create-repository --repository-name $FRONTEND_REPO --region $AWS_REGION
+
+3. Login Docker to ECR:
+   aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+
+4. Build, tag and push images from project root:
+   docker build -t $BACKEND_REPO ./backend
+   docker tag $BACKEND_REPO:latest $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$BACKEND_REPO:latest
+   docker push $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$BACKEND_REPO:latest
+
+   docker build -t $FRONTEND_REPO ./frontend
+   docker tag $FRONTEND_REPO:latest $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$FRONTEND_REPO:latest
+   docker push $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$FRONTEND_REPO:latest
+
+5. Create VPC/network:
+   - Use an existing VPC or create one with at least two public subnets in different Availability Zones for an internet-facing ALB.
+   - Create private subnets for Fargate tasks (recommended).
+   - Attach an Internet Gateway to the VPC; route public subnet 0.0.0.0/0 to IGW.
+   - For private subnet image pulls, configure NAT gateway OR ECR (API + DKR), S3 and CloudWatch Logs VPC endpoints. NAT Gateway can be expensive.
+   - ALB security group: inbound TCP 80 from 0.0.0.0/0.
+   - Frontend task SG: inbound TCP 3000 from ALB SG only.
+   - Backend task SG: inbound TCP 5000 from frontend task SG only.
+   - Outbound allowed as required.
+   - Enable DNS hostnames and DNS resolution in VPC.
+
+6. ECS:
+   - Create ECS cluster (Fargate).
+   - Ensure task execution role exists (commonly ecsTaskExecutionRole with ECR pull and CloudWatch Logs permissions).
+   - Create CloudWatch log groups: /ecs/login-backend and /ecs/login-frontend.
+   - Register task definitions using the JSON files in this folder. Replace ACCOUNT_ID, REGION and TASK_EXECUTION_ROLE_ARN placeholders.
+   - Backend task: 0.25 vCPU / 0.5 GB is a small starting point; container port 5000.
+   - Frontend task: 0.25 vCPU / 0.5 GB; container port 3000. Set API_BASE_URL to the backend service URL or internal service discovery DNS.
+   - Create backend ECS service first. Use private subnets, assign public IP DISABLED if NAT/endpoints are configured.
+   - Create frontend ECS service with desired count 1 and ALB target group (target type IP), health check path /health.
+   - For backend discovery, enable AWS Cloud Map service discovery (e.g. login-backend) and configure frontend API_BASE_URL to http://login-backend:5000. Ensure namespace/service DNS is correctly created and tasks can resolve it.
+   - For the browser frontend to call backend, do NOT expose private service DNS to browser JavaScript. Add an ALB listener rule forwarding /api/* to backend target group, and make frontend app use same-origin /api. This project currently defaults API_BASE_URL to a configured full URL; set it to empty string in frontend task env only after modifying app.js so fetch URLs resolve same-origin, or deploy a small same-origin reverse proxy. Configure backend CORS to the ALB origin if using a public backend URL.
+   - Simpler demonstration alternative: two ALB hostnames/listeners or a public backend endpoint with backend SG restricted to ALB SG. Do not make backend tasks directly internet accessible.
+
+7. Validate:
+   - ECS tasks are RUNNING.
+   - ALB target groups show healthy targets.
+   - Open ALB DNS name and test registration/login.
+   - Test backend /api/health through the configured route.
+   - Capture ECR images, ECS cluster/services/tasks, task definitions, VPC/subnets/route tables/security groups, ALB target health, CloudWatch logs and application screenshots.
+
+8. Cleanup after screenshots:
+   - Delete ECS services (set desired count 0, then delete), ECS cluster, ALB and target groups, NAT gateway, ECR repositories (only if no longer needed), unused VPC resources, and CloudWatch log groups if appropriate.
+   - Release Elastic IPs and delete unattached EBS volumes/snapshots if created.
+   - Verify the AWS Billing console. Stopping EC2 does not stop charges for every resource.

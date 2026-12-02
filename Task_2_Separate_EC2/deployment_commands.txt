@@ -1,0 +1,39 @@
+TASK 2 – FLASK AND EXPRESS ON SEPARATE EC2 INSTANCES
+
+A. Launch two Ubuntu EC2 instances in the same VPC:
+   - Backend instance: Flask API
+   - Frontend instance: Express app
+B. Security groups:
+   - Backend SG inbound: TCP 5000 from FRONTEND_SECURITY_GROUP only; SSH 22 from YOUR_PUBLIC_IP/32.
+   - Frontend SG inbound: TCP 3000 from 0.0.0.0/0 for demo; SSH 22 from YOUR_PUBLIC_IP/32.
+   - Do not expose backend port 5000 to the public internet.
+C. Backend instance:
+   ssh -i YOUR_KEY.pem ubuntu@YOUR_BACKEND_PUBLIC_IP
+   sudo apt update
+   sudo apt install -y python3-venv python3-pip git
+   git clone YOUR_GITHUB_REPOSITORY_URL
+   cd YOUR_REPOSITORY/AWS_AWS_project/backend
+   python3 -m venv .venv && source .venv/bin/activate
+   pip install -r requirements.txt
+   nohup gunicorn --bind 0.0.0.0:5000 --workers 2 app:app > backend.log 2>&1 &
+   curl http://localhost:5000/api/health
+D. Frontend instance:
+   ssh -i YOUR_KEY.pem ubuntu@YOUR_FRONTEND_PUBLIC_IP
+   sudo apt update
+   sudo apt install -y nodejs npm git
+   git clone YOUR_GITHUB_REPOSITORY_URL
+   cd YOUR_REPOSITORY/AWS_AWS_project/frontend
+   npm install
+   API_BASE_URL=http://YOUR_BACKEND_PRIVATE_IP:5000 npm start
+   (For a persistent process, use systemd or PM2; document the actual command used.)
+E. Important browser networking note:
+   The browser executes frontend/public/app.js and calls the API directly. A private backend IP is not reachable from a user's browser. Therefore, for a public browser demo either:
+   - Configure a reverse proxy on the frontend instance to forward /api to the backend private IP and update frontend app.js to use same-origin /api; OR
+   - Temporarily allow the API through a public backend address and restrict inbound 5000 to your test IP (not ideal), then set API_BASE_URL to the backend public IP.
+   Recommended: use Nginx reverse proxy. Example Nginx location:
+      location /api/ { proxy_pass http://BACKEND_PRIVATE_IP:5000/api/; }
+   Then change API_BASE_URL to an empty string in frontend configuration (same-origin /api) and ensure Express serves the frontend.
+F. Test frontend health at http://FRONTEND_PUBLIC_IP:3000 and backend health from frontend instance:
+   curl http://BACKEND_PRIVATE_IP:5000/api/health
+G. Capture screenshots: both EC2 instances, both security groups, backend health check, frontend health check, application in browser, and relevant terminal commands.
+H. Stop both instances after screenshots. Check for billable attached resources.
